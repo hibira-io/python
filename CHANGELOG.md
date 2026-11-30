@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `WaitingRoom(fail_open=True)`: let visitors without a pass through when the waiting page doesn't answer within `fail_open_timeout` (default 1.5 s; a timeout, network error or 5xx) instead of sending them to a page that won't load. One check per room, kept 15 seconds (`WaitingRoom.reachable()`); `Decision.fail_open`, `request.state.hibira_fail_open` / `environ["hibira.fail_open"]` and `on_fail_open` report it. The ASGI middleware runs the check off the event loop.
+
 ## 0.2.0
 
 - Chat API on `Client` and `AsyncClient`: `put_conversation`, `get_conversation`, `delete_conversation`, `add_members`, `remove_member`, `send_message`, `list_messages`, `mark_read`, `system_message`, `user_conversations`, and `chat_request` for any other call.

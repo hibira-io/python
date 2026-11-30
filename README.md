@@ -278,7 +278,13 @@ The pass has `number`, `ticket_id` (record it to allow one checkout per number)
 and `expires_at`. During a secret rotation give `secret=[new, old]`. For rooms
 with one place per signed-in customer, pass `user=lambda req: sign_user(SECRET, "presale", customer_id(req))`
 and compare `pass.user_id` at checkout. `verify_pass(token, secret, room=...)`
-checks a pass anywhere else. Django has its own middleware in
+checks a pass anywhere else.
+
+Set `fail_open=True` to let visitors through when the waiting page can't be
+reached (1.5 s timeout, one check per room every 15 seconds), so a network
+problem between your visitors and Hibira never blocks your page.
+
+Django has its own middleware in
 [django-hibira](https://github.com/hibira-io/django).
 
 ## Live Chat verified visitors
@@ -323,7 +329,7 @@ client）：發送事件、私人 / presence 頻道授權、驗證 webhook、推
 Gemini 的串流格式，並附 FastAPI 授權路由與 webhook 驗證。
 
 另有 Chat API（對話、訊息、已讀、離線推播）、等候室 middleware（`hibira.waiting_room`，
-FastAPI / Starlette 等 ASGI 與 Flask 等 WSGI 皆可用），以及 Live Chat 已驗證訪客的
+FastAPI / Starlette 等 ASGI 與 Flask 等 WSGI 皆可用；`fail_open=True` 可在等候頁連不上時直接放行），以及 Live Chat 已驗證訪客的
 `user_hash()`。
 
 ## License
