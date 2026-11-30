@@ -175,3 +175,49 @@ def test_wsgi_middleware():
         wsgi_call(WSGIMiddleware(lambda e, s: (s("200 OK", []), [b"open"])[1], ROOM, ["/drop"]), path="/other")[2]
         == b"open"
     )
+
+
+def test_fail_open_lets_visitors_through_when_the_waiting_page_is_down():
+    calls = []
+    seen = []
+
+    def down(url, timeout):
+        calls.append((url, timeout))
+        return 522
+
+    room = WaitingRoom(
+        app_key="key-fo", secret="s", room="presale", fail_open=True, probe=down, on_fail_open=seen.append
+    )
+    d = room.decide("https://shop.test/drop", now=NOW)
+    assert d.action == "allow" and d.fail_open and d.pass_ is None
+    assert room.decide("https://shop.test/drop", method="POST", now=NOW + 5).action == "allow"
+    assert calls == [("https://ws.hibira.io/waitroom/key-fo/presale", 1.5)]
+    assert seen == ["https://shop.test/drop", "https://shop.test/drop"]
+
+
+def test_fail_open_treats_errors_as_down_and_keeps_the_queue_when_up():
+    def boom(url, timeout):
+        raise TimeoutError("timed out")
+
+    down = WaitingRoom(app_key="key-err", secret="s", room="presale", fail_open=True, probe=boom)
+    assert down.decide("https://shop.test/drop", now=NOW).action == "allow"
+    up = WaitingRoom(app_key="key-up", secret="s", room="presale", fail_open=True, probe=lambda u, t: 200)
+    assert up.decide("https://shop.test/drop", now=NOW).action == "redirect"
+
+    def never(url, timeout):
+        raise AssertionError("not called")
+
+    off = WaitingRoom(app_key="key-off", secret="s", room="presale", probe=never)
+    assert off.decide("https://shop.test/drop", now=NOW).action == "redirect"
+
+
+def test_fail_open_in_asgi():
+    app = FastAPI()
+
+    @app.get("/drop")
+    def drop(request: Request):
+        return {"fail_open": request.state.hibira_fail_open}
+
+    room = WaitingRoom(app_key="key-asgi", secret="s", room="presale", fail_open=True, probe=lambda u, t: 503)
+    c = TestClient(ASGIMiddleware(app, room), base_url="https://shop.test")
+    assert c.get("/drop", follow_redirects=False).json() == {"fail_open": True}

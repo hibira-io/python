@@ -28,12 +28,16 @@ packages, with no dependencies.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import hmac
 import json
+import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable, Literal, MutableMapping, Optional, Sequence, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -164,6 +168,21 @@ class Decision:
     set_cookie: Optional[str] = None
     """A Set-Cookie header value to send with the redirect."""
     pass_: Optional[Pass] = None
+    fail_open: bool = False
+    """True when allowed only because the waiting page could not be reached."""
+
+
+_probes: dict[str, tuple[bool, float]] = {}
+_probes_lock = threading.Lock()
+
+
+def _http_status(url: str, timeout: float) -> int:
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:  # noqa: S310 - https URL built from the room host
+            return int(res.status)
+    except urllib.error.HTTPError as e:
+        return int(e.code)
 
 
 def _read_cookie(header: Optional[str], name: str) -> Optional[str]:
@@ -192,6 +211,34 @@ class WaitingRoom:
     cookie_name: str = ""
     user: Optional[UserToken] = field(default=None, repr=False)
     """Optional: returns a sign_user() token for the request's signed-in customer."""
+    fail_open: bool = False
+    """Let visitors without a pass through when the waiting page doesn't answer
+    (timeout, network error or 5xx) instead of sending them to a page that
+    won't load. One check per room, kept 15 seconds."""
+    fail_open_timeout: float = 1.5
+    on_fail_open: Optional[Callable[[str], None]] = field(default=None, repr=False)
+    """Called with the request URL for each visitor let through by fail_open."""
+    probe: Optional[Callable[[str, float], int]] = field(default=None, repr=False)
+    """For tests: returns the HTTP status of a GET, or raises."""
+
+    def reachable(self, now: Optional[float] = None) -> bool:
+        """Whether GET <host>/waitroom/<key>/<room> answers in time and not with a 5xx."""
+        url = f"{self.host.rstrip('/')}/waitroom/{quote(self.app_key, safe='')}/{quote(self.room, safe='')}"
+        t = time.time() if now is None else now
+        with _probes_lock:
+            hit = _probes.get(url)
+            if hit is not None and hit[1] > t:
+                return hit[0]
+        try:
+            status = (self.probe or _http_status)(url, self.fail_open_timeout)
+            ok = 0 < status < 500
+        except Exception:  # noqa: BLE001 - any failure to reach the page counts as down
+            ok = False
+        with _probes_lock:
+            if len(_probes) > 256:
+                _probes.clear()
+            _probes[url] = (ok, t + 15)
+        return ok
 
     def __post_init__(self) -> None:
         if not self.cookie_name:
@@ -230,6 +277,10 @@ class WaitingRoom:
         p = self.verify(_read_cookie(cookie, self.cookie_name), now)
         if p is not None:
             return Decision("allow", pass_=p)
+        if self.fail_open and not self.reachable(now):
+            if self.on_fail_open is not None:
+                self.on_fail_open(url)
+            return Decision("allow", fail_open=True)
         if method.upper() not in ("GET", "HEAD"):
             return Decision("deny")
         user = self.user(request) if self.user is not None and request is not None else None
@@ -277,9 +328,13 @@ class ASGIMiddleware:
         path = scope.get("root_path", "") + scope.get("path", "")
         qs = scope.get("query_string", b"").decode("latin-1")
         url = f"{scope.get('scheme', 'http')}://{host}{quote(path)}" + (f"?{qs}" if qs else "")
-        d = self.room.decide(url, scope.get("method", "GET"), headers.get("cookie"), request=scope)
+        args = (url, scope.get("method", "GET"), headers.get("cookie"), scope)
+        # The fail_open check is a blocking request: keep it off the event loop.
+        d = await asyncio.to_thread(self.room.decide, *args) if self.room.fail_open else self.room.decide(*args)
         if d.action == "allow":
-            scope.setdefault("state", {})["hibira_pass"] = d.pass_
+            state = scope.setdefault("state", {})
+            state["hibira_pass"] = d.pass_
+            state["hibira_fail_open"] = d.fail_open
             await self.app(scope, receive, send)
             return
         if d.action == "deny":
@@ -324,6 +379,7 @@ class WSGIMiddleware:
         d = self.room.decide(url, environ.get("REQUEST_METHOD", "GET"), environ.get("HTTP_COOKIE"), request=environ)
         if d.action == "allow":
             environ["hibira.pass"] = d.pass_
+            environ["hibira.fail_open"] = d.fail_open
             return self.app(environ, start_response)
         if d.action == "deny":
             length = str(len(_DENY_BODY))
