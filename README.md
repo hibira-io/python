@@ -289,14 +289,14 @@ Django has its own middleware in
 
 ## Live Chat verified visitors
 
-Let signed-in users chat as themselves on the [Hibira Live Chat](https://chat.hibira.io)
+Let signed-in users chat as themselves on the [Hibira Live Chat](https://hibira.io/live-chat)
 widget: sign their ID with the workspace's identity secret (Settings › Widget ›
 Verified visitors).
 
 ```python
 from hibira.livechat import user_hash
 
-# <script src="https://chat.hibira.io/w/v1.js" ... data-user-id="{{ user.id }}"
+# <script src="https://api.hibira.io/live-chat/w/v1.js" ... data-user-id="{{ user.id }}"
 #         data-user-hash="{{ user_hash(IDENTITY_SECRET, user.id) }}" data-user-name="{{ user.name }}">
 ```
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Live Chat's widget script now loads from `https://api.hibira.io/live-chat/w/v1.js`, Live Chat's new address. The old `https://chat.hibira.io/w/v1.js` keeps working; sites with a Content Security Policy should allow `https://api.hibira.io`.
+
 ## 0.3.0
 
 - `WaitingRoom(fail_open=True)`: let visitors without a pass through when the waiting page doesn't answer within `fail_open_timeout` (default 1.5 s; a timeout, network error or 5xx) instead of sending them to a page that won't load. One check per room, kept 15 seconds (`WaitingRoom.reachable()`); `Decision.fail_open`, `request.state.hibira_fail_open` / `environ["hibira.fail_open"]` and `on_fail_open` report it. The ASGI middleware runs the check off the event loop.
