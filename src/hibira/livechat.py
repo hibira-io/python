@@ -7,7 +7,7 @@ pretend to be them::
 
     from hibira.livechat import user_hash
 
-    <script src="https://chat.hibira.io/w/v1.js" data-workspace="..."
+    <script src="https://api.hibira.io/live-chat/w/v1.js" data-workspace="..."
             data-user-id="{{ user.id }}" data-user-hash="{{ user_hash(SECRET, user.id) }}"
             data-user-name="{{ user.name }}" data-user-email="{{ user.email }}" async></script>
 
